@@ -39,3 +39,16 @@ flowchart TD
 2. Refresh token rotation + reuse detection
 3. OAuth2 client credentials
 4. Scopes/RBAC
+
+## Use-case apps to try
+- Postman: test token endpoints and Bearer auth.
+- jwt.io: decode/verify tokens (dev only; never paste prod secrets).
+- OAuth2 Playground (Google): client credentials + scopes.
+- Hoppscotch/Insomnia: quick REST checks.
+- A small FastAPI app: protect `/me` with Bearer token.
+
+## Learning sites
+- jwt.io/introduction
+- oauth.net/2
+- FastAPI security docs
+- OWASP JWT cheat sheet
