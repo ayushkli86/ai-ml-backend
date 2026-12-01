@@ -1,0 +1,3 @@
+# Timeouts
+
+Minimal timeout example.
