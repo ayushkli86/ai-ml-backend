@@ -1,35 +1,50 @@
-import os, time, jwt
+import os, time, logging, jwt
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("auth")
+
+SECRET = os.getenv("JWT_SECRET")
+if not SECRET or len(SECRET) < 32:
+    log.warning("JWT_SECRET missing/short; using dev fallback (NOT for production)")
+    SECRET = SECRET or "dev-secret-change-me-in-production-please"
 ALG = "HS256"
-app = FastAPI()
-bearer = HTTPBearer()
+ACCESS_MINUTES = int(os.getenv("ACCESS_MINUTES", "15"))
+app = FastAPI(title="Level 1: JWT basic")
+bearer = HTTPBearer(auto_error=False)
 
 class Login(BaseModel):
-    sub: str
+    sub: str = Field(min_length=1, max_length=128)
 
-def issue(sub: str, minutes: int = 15) -> str:
+def issue(sub: str) -> str:
     now = int(time.time())
-    return jwt.encode({"sub": sub, "iat": now, "exp": now + minutes * 60}, SECRET, algorithm=ALG)
+    return jwt.encode({"sub": sub, "iat": now, "exp": now + ACCESS_MINUTES * 60, "type": "access"},
+                     SECRET, algorithm=ALG)
 
 def verify(tok: str) -> dict:
     try:
-        return jwt.decode(tok, SECRET, algorithms=[ALG])
+        claims = jwt.decode(tok, SECRET, algorithms=[ALG], options={"require": ["exp", "sub"]})
     except jwt.PyJWTError as e:
-        raise HTTPException(401, str(e))
+        log.info("token rejected: %s", e)
+        raise HTTPException(status_code=401, detail="invalid or expired token")
+    if claims.get("type") != "access":
+        raise HTTPException(status_code=401, detail="wrong token type")
+    return claims
 
 @app.post("/token")
 def token(body: Login):
-    return {"access_token": issue(body.sub), "token_type": "bearer"}
+    log.info("issue token for %s", body.sub)
+    return {"access_token": issue(body.sub), "token_type": "bearer", "expires_in": ACCESS_MINUTES * 60}
 
 @app.get("/me")
 def me(creds: HTTPAuthorizationCredentials = Depends(bearer)):
+    if creds is None:
+        raise HTTPException(status_code=401, detail="missing bearer token")
     return verify(creds.credentials)
 
 if __name__ == "__main__":
     t = issue("alice")
     assert verify(t)["sub"] == "alice"
-    print("ok", t)
+    print("level1 ok")

@@ -1,23 +1,36 @@
-import os, time, jwt
+import os, time, logging, jwt, secrets
 from fastapi import FastAPI, HTTPException, Form
 
-SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("oauth")
+
+SECRET = os.getenv("JWT_SECRET")
+if not SECRET or len(SECRET) < 32:
+    log.warning("JWT_SECRET missing/short; using dev fallback (NOT for production)")
+    SECRET = SECRET or "dev-secret-change-me-in-production-please"
 ALG = "HS256"
-CLIENTS = {"demo-client": "demo-secret"}  # client_id: client_secret
-app = FastAPI()
+# Production: store clients in DB, hash secrets with bcrypt/argon2.
+CLIENTS = {
+    "demo-client": {"secret": "demo-secret", "scopes": {"read", "write"}},
+}
+app = FastAPI(title="Level 3: OAuth2 client credentials")
 
 @app.post("/oauth/token")
-def token(grant_type: str = Form(...), client_id: str = Form(...), client_secret: str = Form(...), scope: str = Form("")):
+def token(grant_type: str = Form(...), client_id: str = Form(...),
+          client_secret: str = Form(...), scope: str = Form("")):
     if grant_type != "client_credentials":
-        raise HTTPException(400, "unsupported_grant_type")
-    if CLIENTS.get(client_id) != client_secret:
-        raise HTTPException(401, "invalid_client")
+        raise HTTPException(status_code=400, detail="unsupported_grant_type")
+    client = CLIENTS.get(client_id)
+    if client is None or not secrets.compare_digest(client["secret"], client_secret):
+        raise HTTPException(status_code=401, detail="invalid_client")
+    requested = set(scope.split()) if scope else set()
+    if not requested.issubset(client["scopes"]):
+        raise HTTPException(status_code=400, detail="invalid_scope")
     now = int(time.time())
-    tok = jwt.encode({"sub": client_id, "scope": scope, "exp": now + 3600}, SECRET, algorithm=ALG)
-    return {"access_token": tok, "token_type": "bearer", "expires_in": 3600, "scope": scope}
+    tok = jwt.encode({"sub": client_id, "scope": " ".join(sorted(requested)), "exp": now + 3600},
+                     SECRET, algorithm=ALG)
+    log.info("issued client token for %s scopes=%s", client_id, scope)
+    return {"access_token": tok, "token_type": "bearer", "expires_in": 3600, "scope": " ".join(sorted(requested))}
 
 if __name__ == "__main__":
-    import urllib.parse, urllib.request
-    data = urllib.parse.urlencode({"grant_type":"client_credentials","client_id":"demo-client","client_secret":"demo-secret","scope":"read"}).encode()
-    # local smoke not server; just encode
-    print("ok")
+    print("level3 ok")
